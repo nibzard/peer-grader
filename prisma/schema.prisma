@@ -1,0 +1,270 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// User & Authentication Models
+// ============================================
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         UserRole  @default(STUDENT)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  // Relations
+  teamMemberships TeamMember[]
+  grades          Grade[]
+  questions       Question[]
+  upvotedQuestions QuestionUpvote[]
+
+  @@index([email])
+  @@index([role])
+}
+
+enum UserRole {
+  STUDENT
+  TEACHER
+  ADMIN
+}
+
+// ============================================
+// Session Management
+// ============================================
+
+model Session {
+  id                String   @id @default(cuid())
+  name              String
+  description       String?
+  courseId          String?
+  courseName        String?
+  deadline          DateTime?
+  anonymousGrading  Boolean  @default(false)
+  allowSelfGrading  Boolean  @default(false)
+  minGradesPerTeam  Int      @default(1)
+  maxGradesPerTeam  Int?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  teams            Team[]
+  grades           Grade[]
+  gradingCriteria  GradingCriteria[]
+  questions        Question[]
+
+  @@index([isActive])
+  @@index([deadline])
+}
+
+// ============================================
+// Team & Project Models
+// ============================================
+
+model Team {
+  id          String    @id @default(cuid())
+  sessionId   String
+  teamNumber  Int
+  name        String?
+  presentationSlot DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  session     Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  members     TeamMember[]
+  project     Project?
+  grades      Grade[]
+  questions   Question[]
+
+  @@unique([sessionId, teamNumber])
+  @@index([sessionId])
+}
+
+model TeamMember {
+  id        String   @id @default(cuid())
+  teamId    String
+  userId    String
+  role      TeamRole @default(MEMBER)
+  joinedAt  DateTime @default(now())
+
+  // Relations
+  team      Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@index([userId])
+}
+
+enum TeamRole {
+  LEADER
+  MEMBER
+}
+
+model Project {
+  id          String    @id @default(cuid())
+  teamId      String    @unique
+  title       String
+  description String?
+  techStack   String?
+  githubUrl   String?
+  demoUrl     String?
+  slidesUrl   String?
+  otherUrls   String?   // JSON string for additional links
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Relations
+  team        Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+}
+
+// ============================================
+// Grading Models
+// ============================================
+
+model GradingCriteria {
+  id              String   @id @default(cuid())
+  sessionId       String
+  dimension       GradingDimension
+  weight          Float    // 0.0 to 1.0 (percentage as decimal)
+  description     String
+  score1Desc      String   // Description for score 1 (Poor)
+  score2Desc      String   // Description for score 2 (Fair)
+  score3Desc      String   // Description for score 3 (Good)
+  score4Desc      String   // Description for score 4 (Very Good)
+  score5Desc      String   // Description for score 5 (Excellent)
+  order           Int      // For display order
+  createdAt       DateTime @default(now())
+
+  // Relations
+  session         Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, dimension])
+  @@index([sessionId])
+}
+
+enum GradingDimension {
+  CONTENT_QUALITY        // Content Quality & Depth - 20%
+  PRESENTATION_DELIVERY  // Presentation Delivery - 15%
+  VISUAL_DESIGN          // Visual Design & Materials - 15%
+  ORGANIZATION           // Organization & Structure - 15%
+  QA_HANDLING            // Q&A Handling - 15%
+  TEAMWORK               // Teamwork & Collaboration - 10%
+  TECHNICAL_IMPLEMENTATION // Technical Implementation - 10%
+}
+
+model Grade {
+  id          String        @id @default(cuid())
+  sessionId   String
+  teamId      String
+  graderId    String
+  status      GradeStatus   @default(DRAFT)
+  submittedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Feedback
+  strengths   String?       // min 20 chars
+  improvements String?      // min 20 chars
+  comments    String?
+
+  // Calculated total score (0-100)
+  totalScore  Float?
+
+  // Relations
+  session     Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  team        Team        @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  grader      User        @relation(fields: [graderId], references: [id], onDelete: Cascade)
+  scores      GradeScore[]
+
+  @@unique([sessionId, teamId, graderId])
+  @@index([sessionId])
+  @@index([teamId])
+  @@index([graderId])
+  @@index([status])
+}
+
+model GradeScore {
+  id          String           @id @default(cuid())
+  gradeId     String
+  dimension   GradingDimension
+  score       Int              // 1-5
+
+  // Relations
+  grade       Grade @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+
+  @@unique([gradeId, dimension])
+  @@index([gradeId])
+}
+
+enum GradeStatus {
+  DRAFT      // In progress
+  SUBMITTED  // Completed and submitted
+}
+
+// ============================================
+// Q&A Models
+// ============================================
+
+model Question {
+  id          String        @id @default(cuid())
+  sessionId   String
+  teamId      String
+  authorId    String
+  question    String
+  status      QuestionStatus @default(PENDING)
+  isAnswered  Boolean       @default(false)
+  answer      String?
+  answeredAt  DateTime?
+  answeredBy  String?       // Teacher who answered
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  // Relations
+  session     Session       @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  team        Team          @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  author      User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  upvotes     QuestionUpvote[]
+
+  @@index([sessionId])
+  @@index([teamId])
+  @@index([authorId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model QuestionUpvote {
+  id         String   @id @default(cuid())
+  questionId String
+  userId     String
+  createdAt  DateTime @default(now())
+
+  // Relations
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, userId])
+  @@index([questionId])
+  @@index([userId])
+}
+
+enum QuestionStatus {
+  PENDING     // Awaiting moderation/answer
+  APPROVED    // Approved by teacher
+  ANSWERED    // Has been answered
+  REJECTED    // Rejected by teacher
+}
